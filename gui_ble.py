@@ -1,8 +1,10 @@
 import os
+import subprocess
+import sys
 from guizero import App, Text, PushButton
 
 def callconnect():
-    os.system("python connect.py")
+    subprocess.Popen([sys.executable, "connect.py"])
     text1 = Text(app, text="Connecting...", grid=[0,2])
     #f=open("receive.txt")
     #terminal = f.read()
