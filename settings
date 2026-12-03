@@ -1,0 +1,10 @@
+{
+  "device_name": "Capstone_ESP32",
+  "flag_uuid": "abcd1234-5678-90ab-cdef-1234567890ab",
+  "scan_timeout": 10.0,
+  "reconnect_delay": 3.0,
+  "heartbeat_timeout": 8.0,
+  "station_name": "Pool Station 01",
+  "fullscreen": true,
+  "alarm_sound": true
+}
