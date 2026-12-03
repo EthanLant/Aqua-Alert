@@ -86,7 +86,6 @@ class Alarm:
             self.active, self.ack = False, False
             return 'ALARM CLEARED'
     def acknowledge(self):
-        #add self.buzzer event
         if not self.active or self.ack:
             return []
         self.ack = True
@@ -175,6 +174,22 @@ class Dashboard:
         self.inbox, self.logs = queue.Queue(), queue.Queue()
         self.stop = threading.Event()
         self.alarm = Alarm()
+        self.buzzer = None
+        self.gpio_factory = None
+        self.buzzer_error = None
+        self.test_generation = 0
+        if not demo and Path("/proc/device-tree/model").exists():
+            try:
+                from gpiozero import PWMOutputDevice
+                from gpiozero.pins.lgpio import LGPIOFactory
+                self.gpio_factory = LGPIOFactory()
+                self.buzzer = PWMOutputDevice(18, frequency=500, initial_value=0, pin_factory=self.gpio_factory)
+            except Exception as exc:
+                self.buzzer_error = f"BUZZER UNAVAILABLE: {type(exc).__name__}: {exc}"
+                print(self.buzzer_error, flush=True)
+                if self.gpio_factory is not None:
+                    self.gpio_factory.close()
+                    self.gpio_factory = None
         self.status = 'STARTING'
         self.last_rx = None
         self.closing = False
@@ -190,8 +205,11 @@ class Dashboard:
         self.build()
         self.logger = threading.Thread(target=log_worker, args=(self.logs, self.inbox, BASE / 'demo_events.csv' if demo else LOG), daemon=True)
         self.logger.start()
+        if self.buzzer_error:
+            self.event(self.buzzer_error)
+            self.footer.value = "BUZZER UNAVAILABLE - check terminal"
+            self.footer.text_color = RED
         self.worker = None
-        self.buzzer = PWMOutputDevice(18, frequency=500)
         if demo:
             self.set_status('CONNECTED')
             self.demo_tick()
@@ -360,7 +378,7 @@ class Dashboard:
         options = Box(win, width='fill', align='top')
         self.start_full = CheckBox(options, text='Start fullscreen', align='left')
         self.start_full.value = int(self.saved_settings['fullscreen'])
-        self.sound = CheckBox(options, text='Alarm bell enabled', align='right')
+        self.sound = CheckBox(options, text='Alarm sound enabled', align='right')
         self.sound.value = int(self.saved_settings['alarm_sound'])
         options.tk.pack_configure(padx=20, pady=4)
         self.settings_message = Text(win, text='Changes do not interrupt monitoring.', size=10, color=MUTED, align='top', width='fill')
@@ -369,7 +387,7 @@ class Dashboard:
         actions.tk.pack_configure(padx=18, pady=8)
         self.save_button = PushButton(actions, text='Save Settings', command=self.save_preferences, align='right')
         PushButton(actions, text='Back', command=self.hide_settings, align='left')
-        PushButton(actions, text='Test Bell', command=self.root.tk.bell, align='left')
+        PushButton(actions, text='Test Buzzer', command=self.test_buzzer, align='left')
         for child in actions.children:
             child.tk.configure(font=(FONT, 11, 'bold'), padx=12, pady=6)
         self.save_button.tk.configure(background=NAVY, foreground=WHITE, activebackground=AQUA, activeforeground=WHITE)
@@ -406,6 +424,7 @@ class Dashboard:
         # BLE settings stay fixed for the active worker; apply only on restart.
         self.settings['station_name'] = candidate['station_name']
         self.settings['alarm_sound'] = candidate['alarm_sound']
+        self.sync_buzzer()
         self.settings['fullscreen'] = candidate['fullscreen']
         self.station_label.value = candidate['station_name']
         self.settings_busy = False
@@ -447,13 +466,42 @@ class Dashboard:
             if event == 'WATER DETECTED':
                 self.hide_settings()
                 if self.settings['alarm_sound']:
-                    self.buzzer.value = 0.5 # Best-effort desktop bell; not a validated audible alarm.
+                    if self.buzzer is None:
+                        self.root.tk.bell()
+                self.sync_buzzer()
 
     def acknowledge(self):
-        self.buzzer.off()
         for event in self.alarm.acknowledge():
             self.event(event)
+        self.sync_buzzer()
         self.render()
+
+    def sync_buzzer(self):
+        if self.buzzer is not None:
+            try:
+                self.buzzer.value = 0.5 if self.alarm.active and not self.alarm.ack and self.settings["alarm_sound"] else 0
+            except Exception as exc:
+                self.event(f"BUZZER ERROR: {exc}")
+                self.footer.value = "BUZZER ERROR"
+                self.footer.text_color = RED
+
+    def test_buzzer(self):
+        if self.buzzer is None:
+            self.root.tk.bell()
+            if self.buzzer_error:
+                self.settings_message.value = self.buzzer_error
+            return
+        self.test_generation += 1
+        generation = self.test_generation
+        try:
+            self.buzzer.value = 0.5
+        except Exception as exc:
+            self.event(f"BUZZER TEST FAILED: {exc}")
+            return
+        def finish():
+            if not self.closing and generation == self.test_generation:
+                self.sync_buzzer()
+        self.root.after(1000, finish)
 
     def render(self):
         healthy = self.status == 'CONNECTED' and self.last_rx is not None
@@ -537,12 +585,24 @@ class Dashboard:
         self.set_status('CONNECTED' if self.demo_online else 'DISCONNECTED')
         if self.demo_online: self.sample(self.demo_wet, time.monotonic())
     def close(self):
+        if self.closing:
+            return
         self.closing = True
+        if self.buzzer is not None:
+            try:
+                self.buzzer.off()
+                self.buzzer.close()
+            except Exception as exc:
+                print(f"Buzzer shutdown error: {exc}", flush=True)
+        if self.gpio_factory is not None:
+            try:
+                self.gpio_factory.close()
+            except Exception as exc:
+                print(f"GPIO shutdown error: {exc}", flush=True)
         self.stop.set()
         self.event('APPLICATION STOPPED')
         self.logs.put(None)
         self.root.destroy()
-        self.buzzer.close()
 
 
 def main():
