@@ -86,6 +86,7 @@ class Alarm:
             self.active, self.ack = False, False
             return 'ALARM CLEARED'
     def acknowledge(self):
+        #add self.buzzer event
         if not self.active or self.ack:
             return []
         self.ack = True
@@ -190,6 +191,7 @@ class Dashboard:
         self.logger = threading.Thread(target=log_worker, args=(self.logs, self.inbox, BASE / 'demo_events.csv' if demo else LOG), daemon=True)
         self.logger.start()
         self.worker = None
+        self.buzzer = PWMOutputDevice(18, frequency=500)
         if demo:
             self.set_status('CONNECTED')
             self.demo_tick()
@@ -445,9 +447,10 @@ class Dashboard:
             if event == 'WATER DETECTED':
                 self.hide_settings()
                 if self.settings['alarm_sound']:
-                    self.root.tk.bell()  # Best-effort desktop bell; not a validated audible alarm.
+                    self.buzzer.value = 0.5 # Best-effort desktop bell; not a validated audible alarm.
 
     def acknowledge(self):
+        self.buzzer.off()
         for event in self.alarm.acknowledge():
             self.event(event)
         self.render()
@@ -539,6 +542,7 @@ class Dashboard:
         self.event('APPLICATION STOPPED')
         self.logs.put(None)
         self.root.destroy()
+        self.buzzer.close()
 
 
 def main():
